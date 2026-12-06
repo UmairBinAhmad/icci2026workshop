@@ -111,7 +111,6 @@ After training, upload `best.pt` (or an exported format) and follow the platform
 
 ## Notes
 
-- Never commit Roboflow API keys. Use Colab / Kaggle **Secrets**.  
 - For iPhone camera testing, use `python3 serve.py` (HTTPS). Plain HTTP is usually blocked by Safari on phones.  
 - Sample helmet images in `02-kaggle-helmet-detection/test_images/` are for quick demos only.
 
