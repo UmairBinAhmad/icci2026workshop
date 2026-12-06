@@ -1,0 +1,1117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <title>YOLO Webcam Detection</title>
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            padding: 30px;
+            font-family: Arial, sans-serif;
+            background: #f1f5f9;
+            color: #1e293b;
+        }
+
+        .container {
+            max-width: 1050px;
+            margin: auto;
+            background: white;
+            padding: 25px;
+            border-radius: 12px;
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
+        }
+
+        h1 {
+            margin-top: 0;
+            text-align: center;
+        }
+
+        .subtitle {
+            text-align: center;
+            color: #64748b;
+            margin-top: 0;
+        }
+
+        .controls {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 12px;
+            margin: 20px 0;
+            align-items: center;
+        }
+
+        button {
+            border: none;
+            padding: 12px 20px;
+            border-radius: 6px;
+            cursor: pointer;
+            color: white;
+            background: #2563eb;
+            font-size: 15px;
+        }
+
+        button:disabled {
+            background: #94a3b8;
+            cursor: not-allowed;
+        }
+
+        #stopBtn {
+            background: #dc2626;
+        }
+
+        .settings {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 25px;
+            margin: 20px 0;
+            align-items: flex-end;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 8px;
+            font-weight: bold;
+        }
+
+        input[type="range"] {
+            width: 180px;
+        }
+
+        input[type="file"] {
+            max-width: 100%;
+        }
+
+        .status {
+            background: #eff6ff;
+            padding: 14px;
+            border-radius: 6px;
+            margin: 20px 0;
+        }
+
+        .stats {
+            display: flex;
+            gap: 15px;
+            margin: 15px 0;
+        }
+
+        .stat {
+            flex: 1;
+            padding: 15px;
+            background: #f8fafc;
+            border-radius: 8px;
+            text-align: center;
+        }
+
+        .stat strong {
+            display: block;
+            font-size: 23px;
+            margin-top: 8px;
+        }
+
+        .canvas-container {
+            text-align: center;
+            margin-top: 25px;
+        }
+
+        canvas {
+            max-width: 100%;
+            height: auto;
+            background: #0f172a;
+            border-radius: 8px;
+        }
+
+        /* Keep the live video decoding, but show only the annotated canvas. */
+        #webcam {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        .detections {
+            margin-top: 16px;
+            text-align: left;
+        }
+
+        .detections ul {
+            margin: 8px 0 0;
+            padding-left: 18px;
+        }
+
+        .file-row {
+            margin: 12px 0 0;
+            color: #64748b;
+            font-size: 14px;
+        }
+
+        .class-chips {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-top: 10px;
+        }
+
+        .class-chips span {
+            background: #e2e8f0;
+            color: #0f172a;
+            padding: 4px 10px;
+            border-radius: 999px;
+            font-size: 13px;
+        }
+
+        @media (max-width: 650px) {
+            body {
+                padding: 12px;
+            }
+
+            .stats {
+                flex-direction: column;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>YOLO Webcam Detection</h1>
+        <p class="subtitle">
+            Load any Ultralytics YOLO ONNX model. Inference runs in your browser — video stays on the device.
+        </p>
+
+        <!-- playsinline / muted are required for iPhone Safari live camera. -->
+        <video id="webcam" autoplay playsinline muted webkit-playsinline></video>
+
+        <div class="file-row">
+            <label for="modelInput">ONNX model</label>
+            <input type="file" id="modelInput" accept=".onnx,application/octet-stream">
+            <div id="availableModels" style="margin-top:8px"></div>
+        </div>
+
+        <div class="controls">
+            <button id="startBtn" disabled>Start camera</button>
+            <button id="stopBtn" disabled>Stop</button>
+        </div>
+
+        <div class="status">
+            <strong>Status:</strong>
+            <span id="status">Choose an ONNX model, or wait if a default model is loading…</span>
+            <br><br>
+            <small id="modelInfo"></small>
+            <div class="class-chips" id="classChips"></div>
+        </div>
+
+        <div class="settings">
+            <div>
+                <label for="confidence">Confidence <span id="confidenceValue">0.25</span></label>
+                <input type="range" id="confidence" min="0.05" max="0.95" step="0.05" value="0.25">
+            </div>
+            <div>
+                <label for="iou">IoU <span id="iouValue">0.45</span></label>
+                <input type="range" id="iou" min="0.10" max="0.90" step="0.05" value="0.45">
+            </div>
+        </div>
+
+        <div class="stats">
+            <div class="stat">
+                Inference
+                <strong id="inferenceTime">-</strong>
+            </div>
+            <div class="stat">
+                Detections
+                <strong id="detectionCount">0</strong>
+            </div>
+            <div class="stat">
+                Provider
+                <strong id="provider">-</strong>
+            </div>
+        </div>
+
+        <div class="canvas-container">
+            <canvas id="outputCanvas" width="640" height="480"></canvas>
+            <div class="detections" id="detectionList"></div>
+        </div>
+    </div>
+
+    <script type="module">
+        import * as ort from "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.21.0/dist/ort.all.bundle.min.mjs";
+
+        // WASM files (the actual runtime) are loaded from the same CDN package.
+        ort.env.wasm.wasmPaths = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.21.0/dist/";
+        ort.env.wasm.simd = true;
+        // Multi-thread WASM needs special page headers. Stay on one thread otherwise.
+        ort.env.wasm.numThreads = window.crossOriginIsolated
+            ? Math.min(4, navigator.hardwareConcurrency || 1)
+            : 1;
+
+        // Optional: https://host/?model=my-model.onnx
+        const params = new URLSearchParams(window.location.search);
+        // Prefer ?model=, then common workshop paths, then root fallbacks.
+        const DEFAULT_MODEL_CANDIDATES = [
+            params.get("model"),
+            "models/currency_best.onnx",
+            "models/helmet.onnx",
+            "model.onnx",
+            "best.onnx"
+        ].filter(Boolean);
+
+        const video = document.getElementById("webcam");
+        const canvas = document.getElementById("outputCanvas");
+        const ctx = canvas.getContext("2d");
+        const startBtn = document.getElementById("startBtn");
+        const stopBtn = document.getElementById("stopBtn");
+        const statusEl = document.getElementById("status");
+        const modelInfo = document.getElementById("modelInfo");
+        const classChips = document.getElementById("classChips");
+        const inferenceTimeEl = document.getElementById("inferenceTime");
+        const detectionCountEl = document.getElementById("detectionCount");
+        const providerEl = document.getElementById("provider");
+        const detectionList = document.getElementById("detectionList");
+        const confidenceInput = document.getElementById("confidence");
+        const iouInput = document.getElementById("iou");
+        const modelInput = document.getElementById("modelInput");
+        const availableModels = document.getElementById("availableModels");
+
+        let session = null;
+        let stream = null;
+        let running = false;
+        let detecting = false;
+        let lastDetections = [];
+        let classNames = [];
+        let imageSize = 640;
+        let modelLabel = "";
+
+        // Reused letterbox canvas / tensor; rebuilt when imgsz changes.
+        let inputCanvas = document.createElement("canvas");
+        let inputCtx = inputCanvas.getContext("2d", { willReadFrequently: true });
+        let tensorData = new Float32Array(3 * imageSize * imageSize);
+        resizePreprocessBuffers(imageSize);
+
+        confidenceInput.addEventListener("input", () => {
+            document.getElementById("confidenceValue").textContent = confidenceInput.value;
+        });
+
+        iouInput.addEventListener("input", () => {
+            document.getElementById("iouValue").textContent = iouInput.value;
+        });
+
+        /**
+         * Rebuild the letterbox canvas and float buffer for a new YOLO imgsz.
+         * @param {number} size - Square input size, usually 640.
+         * @returns {void}
+         */
+        function resizePreprocessBuffers(size) {
+            imageSize = size;
+            inputCanvas.width = size;
+            inputCanvas.height = size;
+            inputCtx = inputCanvas.getContext("2d", { willReadFrequently: true });
+            tensorData = new Float32Array(3 * size * size);
+        }
+
+        /**
+         * Read a protobuf varint from a byte buffer.
+         * @param {Uint8Array} bytes
+         * @param {number} offset
+         * @returns {{value: number, offset: number}}
+         */
+        function readVarint(bytes, offset) {
+            let value = 0;
+            let shift = 0;
+
+            while (offset < bytes.length) {
+                const byte = bytes[offset++];
+                value |= (byte & 0x7f) << shift;
+                if ((byte & 0x80) === 0) break;
+                shift += 7;
+                if (shift > 35) throw new Error("Invalid protobuf varint");
+            }
+
+            return { value: value >>> 0, offset };
+        }
+
+        /**
+         * Decode a UTF-8 / latin1 protobuf string field.
+         * @param {Uint8Array} bytes
+         * @returns {string}
+         */
+        function decodeProtoString(bytes) {
+            try {
+                return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+            } catch (_error) {
+                return Array.from(bytes, (b) => String.fromCharCode(b)).join("");
+            }
+        }
+
+        /**
+         * Parse one ONNX StringStringEntryProto { key, value }.
+         * @param {Uint8Array} bytes
+         * @returns {{key: string, value: string}}
+         */
+        function parseStringEntry(bytes) {
+            let offset = 0;
+            let key = "";
+            let value = "";
+
+            while (offset < bytes.length) {
+                const tagInfo = readVarint(bytes, offset);
+                offset = tagInfo.offset;
+                const fieldNumber = tagInfo.value >>> 3;
+                const wireType = tagInfo.value & 0x07;
+
+                if (wireType === 2) {
+                    const lenInfo = readVarint(bytes, offset);
+                    offset = lenInfo.offset;
+                    const slice = bytes.subarray(offset, offset + lenInfo.value);
+                    offset += lenInfo.value;
+                    const text = decodeProtoString(slice);
+                    if (fieldNumber === 1) key = text;
+                    if (fieldNumber === 2) value = text;
+                } else if (wireType === 0) {
+                    offset = readVarint(bytes, offset).offset;
+                } else if (wireType === 1) {
+                    offset += 8;
+                } else if (wireType === 5) {
+                    offset += 4;
+                } else {
+                    break;
+                }
+            }
+
+            return { key, value };
+        }
+
+        /**
+         * Walk the ONNX ModelProto and collect metadata_props (field 14).
+         * Ultralytics stores class labels under the "names" key here.
+         * @param {Uint8Array} bytes - Raw .onnx file bytes.
+         * @returns {Record<string, string>} Metadata key/value map.
+         */
+        function parseOnnxMetadataProps(bytes) {
+            const meta = {};
+            let offset = 0;
+
+            while (offset < bytes.length) {
+                let tagInfo;
+                try {
+                    tagInfo = readVarint(bytes, offset);
+                } catch (_error) {
+                    break;
+                }
+
+                offset = tagInfo.offset;
+                const fieldNumber = tagInfo.value >>> 3;
+                const wireType = tagInfo.value & 0x07;
+
+                if (wireType === 2) {
+                    const lenInfo = readVarint(bytes, offset);
+                    offset = lenInfo.offset;
+                    const slice = bytes.subarray(offset, offset + lenInfo.value);
+                    offset += lenInfo.value;
+
+                    // ModelProto.metadata_props = 14
+                    if (fieldNumber === 14) {
+                        const entry = parseStringEntry(slice);
+                        if (entry.key) meta[entry.key] = entry.value;
+                    }
+                } else if (wireType === 0) {
+                    offset = readVarint(bytes, offset).offset;
+                } else if (wireType === 1) {
+                    offset += 8;
+                } else if (wireType === 5) {
+                    offset += 4;
+                } else {
+                    break;
+                }
+            }
+
+            return meta;
+        }
+
+        /**
+         * Parse Ultralytics / YOLO class-name metadata into an ordered array.
+         * Supports Python dicts and JSON objects.
+         * @param {string} raw - Metadata string from the ONNX file.
+         * @returns {string[]} Class names indexed by class id.
+         */
+        function parseClassNames(raw) {
+            if (!raw || typeof raw !== "string") return [];
+
+            const trimmed = raw.trim();
+
+            // JSON object: {"0":"person","1":"car"}
+            if (trimmed.startsWith("{") && trimmed.includes('"')) {
+                try {
+                    const parsed = JSON.parse(trimmed);
+                    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                        const keys = Object.keys(parsed)
+                            .map((k) => Number(k))
+                            .filter((n) => Number.isFinite(n))
+                            .sort((a, b) => a - b);
+                        if (keys.length) {
+                            return keys.map((k) => String(parsed[String(k)] ?? parsed[k]));
+                        }
+                    }
+                    if (Array.isArray(parsed)) {
+                        return parsed.map((item) => String(item));
+                    }
+                } catch (_error) {
+                    // Fall through to Python-dict style parsing.
+                }
+            }
+
+            // Python dict: {0: 'person', 1: "car"}
+            const pairs = [...trimmed.matchAll(/(\d+)\s*:\s*(['"])(.*?)\2/g)];
+            if (pairs.length) {
+                const maxId = Math.max(...pairs.map((m) => Number(m[1])));
+                const names = Array.from({ length: maxId + 1 }, (_, i) => "Class " + i);
+                pairs.forEach((m) => {
+                    names[Number(m[1])] = m[3];
+                });
+                return names;
+            }
+
+            // Comma / newline separated fallback
+            if (trimmed.includes(",") || trimmed.includes("\n")) {
+                return trimmed
+                    .split(/[\n,]/)
+                    .map((part) => part.trim().replace(/^['"]|['"]$/g, ""))
+                    .filter(Boolean);
+            }
+
+            return trimmed ? [trimmed] : [];
+        }
+
+        /**
+         * Read imgsz from Ultralytics metadata ("640" or "[640, 640]").
+         * @param {string|undefined} raw
+         * @returns {number}
+         */
+        function parseImageSize(raw) {
+            if (!raw) return 640;
+            const match = String(raw).match(/\d+/);
+            const size = match ? Number(match[0]) : 640;
+            return Number.isFinite(size) && size > 0 ? size : 640;
+        }
+
+        /**
+         * Fallback: scan printable strings if protobuf walk misses metadata.
+         * @param {Uint8Array} bytes
+         * @returns {string[]}
+         */
+        function extractNamesByStringScan(bytes) {
+            let text = "";
+            for (let i = 0; i < bytes.length; i++) {
+                const b = bytes[i];
+                text += (b >= 32 && b < 127) ? String.fromCharCode(b) : "\n";
+            }
+
+            const dictMatch = text.match(/\{(?:\s*\d+\s*:\s*(['"])[\s\S]*?\1\s*,?\s*)+\}/);
+            if (dictMatch) {
+                return parseClassNames(dictMatch[0]);
+            }
+
+            const jsonMatch = text.match(/\{(?:\s*"\d+"\s*:\s*"[\s\S]*?"\s*,?\s*)+\}/);
+            if (jsonMatch) {
+                return parseClassNames(jsonMatch[0]);
+            }
+
+            return [];
+        }
+
+        /**
+         * Extract labels / imgsz / task from ONNX bytes.
+         * @param {Uint8Array} bytes
+         * @returns {{names: string[], imgsz: number, task: string, description: string, meta: Record<string,string>}}
+         */
+        function extractModelMeta(bytes) {
+            const meta = parseOnnxMetadataProps(bytes);
+            let names = parseClassNames(meta.names || "");
+
+            if (!names.length) {
+                names = extractNamesByStringScan(bytes);
+            }
+
+            return {
+                names,
+                imgsz: parseImageSize(meta.imgsz),
+                task: meta.task || "",
+                description: meta.description || "",
+                meta
+            };
+        }
+
+        /**
+         * Show class chips under the status panel.
+         * @param {string[]} names
+         * @returns {void}
+         */
+        function renderClassChips(names) {
+            if (!names.length) {
+                classChips.innerHTML = "<span>No class labels found in ONNX metadata</span>";
+                return;
+            }
+
+            classChips.innerHTML = names
+                .map((name, index) => "<span>" + index + ": " + escapeHtml(name) + "</span>")
+                .join("");
+        }
+
+        /**
+         * Escape text before inserting into HTML.
+         * @param {string} value
+         * @returns {string}
+         */
+        function escapeHtml(value) {
+            return String(value)
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;");
+        }
+
+        /**
+         * Resolve a class label for drawing / lists.
+         * @param {number} classId
+         * @returns {string}
+         */
+        function labelForClass(classId) {
+            return classNames[classId] || ("Class " + classId);
+        }
+
+        /**
+         * Load an ONNX model into an in-browser inference session.
+         * Tries WebGPU first, then falls back to WASM.
+         * @param {Uint8Array} bytes - Raw model bytes (needed for metadata).
+         * @param {string} label - Name shown in the status line.
+         * @returns {Promise<void>}
+         */
+        async function loadModel(bytes, label) {
+            startBtn.disabled = true;
+            statusEl.textContent = "Loading " + label + "…";
+            modelLabel = label;
+
+            const extracted = extractModelMeta(bytes);
+            classNames = extracted.names.slice();
+            if (extracted.imgsz !== imageSize) {
+                resizePreprocessBuffers(extracted.imgsz);
+            } else {
+                imageSize = extracted.imgsz;
+            }
+            renderClassChips(classNames);
+
+            const providers = navigator.gpu ? ["webgpu", "wasm"] : ["wasm"];
+            let lastError = null;
+
+            for (const provider of providers) {
+                try {
+                    session = await ort.InferenceSession.create(bytes, {
+                        executionProviders: [provider],
+                        graphOptimizationLevel: "all"
+                    });
+                    providerEl.textContent = provider;
+
+                    const classSummary = classNames.length
+                        ? classNames.length + " classes from ONNX metadata"
+                        : "class names missing (will show Class 0, Class 1, …)";
+
+                    modelInfo.textContent =
+                        label +
+                        " | input " + session.inputNames[0] +
+                        " | output " + session.outputNames[0] +
+                        " | imgsz " + imageSize +
+                        (extracted.task ? " | task " + extracted.task : "") +
+                        " | " + classSummary;
+
+                    statusEl.textContent = label + " is ready. Start the camera.";
+                    startBtn.disabled = false;
+                    return;
+                } catch (error) {
+                    lastError = error;
+                    console.warn(provider + " failed", error);
+                    session = null;
+                }
+            }
+
+            statusEl.textContent = "Model loading failed: " + (lastError ? lastError.message : "unknown error");
+        }
+
+        /**
+         * Fetch a model URL with a progress message, then create the session.
+         * @param {string} url
+         * @returns {Promise<void>}
+         */
+        async function loadModelFromUrl(url) {
+            const response = await fetch(url);
+            if (!response.ok) {
+                throw new Error("Could not fetch " + url + " (" + response.status + ")");
+            }
+
+            const total = Number(response.headers.get("content-length")) || 0;
+            const reader = response.body.getReader();
+            const chunks = [];
+            let received = 0;
+
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                chunks.push(value);
+                received += value.length;
+                if (total) {
+                    const percent = Math.round((received / total) * 100);
+                    statusEl.textContent = "Loading " + url + "… " + percent + "%";
+                } else {
+                    statusEl.textContent = "Loading " + url + "…";
+                }
+            }
+
+            const buffer = new Uint8Array(received);
+            let offset = 0;
+            for (const chunk of chunks) {
+                buffer.set(chunk, offset);
+                offset += chunk.length;
+            }
+
+            const shortName = url.split("/").pop() || url;
+            await loadModel(buffer, shortName);
+        }
+
+        /**
+         * Try default model candidates, then leave the file picker as the fallback.
+         * @returns {Promise<void>}
+         */
+        async function autoloadDefaultModel() {
+            let lastError = null;
+
+            for (const candidate of DEFAULT_MODEL_CANDIDATES) {
+                try {
+                    await loadModelFromUrl(candidate);
+                    return;
+                } catch (error) {
+                    lastError = error;
+                    console.warn("Default model miss:", candidate, error);
+                }
+            }
+
+            statusEl.textContent =
+                "No default ONNX found. Pick any .onnx file above" +
+                (lastError ? " (" + lastError.message + ")" : ".");
+        }
+
+        /**
+         * Ask serve.py which .onnx files are in this folder.
+         * @returns {Promise<void>}
+         */
+        async function listServerModels() {
+            try {
+                const response = await fetch("/api/models");
+                if (!response.ok) return;
+                const payload = await response.json();
+                const models = Array.isArray(payload.models) ? payload.models : [];
+                if (!models.length) return;
+
+                availableModels.innerHTML =
+                    "Available on server: " +
+                    models.map((name) => {
+                        return "<button type=\"button\" data-model=\"" +
+                            escapeHtml(name) +
+                            "\" style=\"margin:4px 6px 0 0;padding:6px 10px;font-size:13px\">" +
+                            escapeHtml(name) +
+                            "</button>";
+                    }).join("");
+
+                availableModels.querySelectorAll("button[data-model]").forEach((button) => {
+                    button.addEventListener("click", async () => {
+                        stopCamera();
+                        try {
+                            await loadModelFromUrl(button.getAttribute("data-model"));
+                        } catch (error) {
+                            console.error(error);
+                            statusEl.textContent = "Model loading failed: " + error.message;
+                        }
+                    });
+                });
+            } catch (_error) {
+                // Plain http.server / file open will not have /api/models — that's fine.
+            }
+        }
+
+        /**
+         * Letterbox a video frame and pack it as RGB float32 in NCHW order.
+         * @param {HTMLVideoElement} source
+         * @returns {{tensor: ort.Tensor, scale: number, padX: number, padY: number}}
+         */
+        function preprocess(source) {
+            const srcWidth = source.videoWidth;
+            const srcHeight = source.videoHeight;
+
+            const scale = Math.min(imageSize / srcWidth, imageSize / srcHeight);
+            const newWidth = Math.round(srcWidth * scale);
+            const newHeight = Math.round(srcHeight * scale);
+            const padX = Math.round((imageSize - newWidth) / 2);
+            const padY = Math.round((imageSize - newHeight) / 2);
+
+            inputCtx.fillStyle = "rgb(114,114,114)";
+            inputCtx.fillRect(0, 0, imageSize, imageSize);
+            inputCtx.drawImage(source, padX, padY, newWidth, newHeight);
+
+            const imageData = inputCtx.getImageData(0, 0, imageSize, imageSize).data;
+            const planeSize = imageSize * imageSize;
+
+            for (let i = 0; i < planeSize; i++) {
+                const pixel = i * 4;
+                tensorData[i] = imageData[pixel] / 255.0;
+                tensorData[planeSize + i] = imageData[pixel + 1] / 255.0;
+                tensorData[2 * planeSize + i] = imageData[pixel + 2] / 255.0;
+            }
+
+            return {
+                tensor: new ort.Tensor("float32", tensorData, [1, 3, imageSize, imageSize]),
+                scale,
+                padX,
+                padY
+            };
+        }
+
+        /**
+         * Intersection-over-union of two corner boxes.
+         * @param {{x1:number,y1:number,x2:number,y2:number}} a
+         * @param {{x1:number,y1:number,x2:number,y2:number}} b
+         * @returns {number}
+         */
+        function calculateIoU(a, b) {
+            const x1 = Math.max(a.x1, b.x1);
+            const y1 = Math.max(a.y1, b.y1);
+            const x2 = Math.min(a.x2, b.x2);
+            const y2 = Math.min(a.y2, b.y2);
+            const intersection = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+            const areaA = (a.x2 - a.x1) * (a.y2 - a.y1);
+            const areaB = (b.x2 - b.x1) * (b.y2 - b.y1);
+            return intersection / (areaA + areaB - intersection + 1e-7);
+        }
+
+        /**
+         * Keep the highest-scoring box when same-class boxes overlap too much.
+         * @param {Array} boxes
+         * @param {number} iouThreshold
+         * @returns {Array}
+         */
+        function applyNMS(boxes, iouThreshold) {
+            boxes.sort((a, b) => b.score - a.score);
+            const selected = [];
+
+            while (boxes.length) {
+                const best = boxes.shift();
+                selected.push(best);
+                boxes = boxes.filter((box) => {
+                    if (box.classId !== best.classId) return true;
+                    return calculateIoU(best, box) < iouThreshold;
+                });
+            }
+
+            return selected;
+        }
+
+        /**
+         * Read one value from a YOLO head.
+         * Ultralytics exports either [1, features, candidates] or [1, candidates, features].
+         * @param {Float32Array} data
+         * @param {number[]} dims
+         * @param {number} featureIndex
+         * @param {number} candidateIndex
+         * @returns {number}
+         */
+        function readFeature(data, dims, featureIndex, candidateIndex) {
+            const featuresFirst = dims[1] < dims[2];
+            if (featuresFirst) {
+                return data[featureIndex * dims[2] + candidateIndex];
+            }
+            return data[candidateIndex * dims[2] + featureIndex];
+        }
+
+        /**
+         * Turn raw YOLO output into boxes in webcam pixel space.
+         * Class count comes from the tensor shape; labels come from ONNX metadata.
+         * @param {ort.Tensor} output
+         * @param {number} scale
+         * @param {number} padX
+         * @param {number} padY
+         * @returns {Array}
+         */
+        function postprocess(output, scale, padX, padY) {
+            const data = output.data;
+            const dims = output.dims;
+            const featuresFirst = dims[1] < dims[2];
+            const numFeatures = featuresFirst ? dims[1] : dims[2];
+            const numCandidates = featuresFirst ? dims[2] : dims[1];
+            const numClasses = numFeatures - 4;
+
+            if (numClasses < 1) {
+                throw new Error("Unexpected output shape: " + dims.join("x"));
+            }
+
+            // If metadata was missing, invent placeholder labels from the tensor.
+            if (!classNames.length || classNames.length < numClasses) {
+                const filled = Array.from({ length: numClasses }, (_, i) => labelForClass(i));
+                classNames = filled;
+                renderClassChips(classNames);
+            }
+
+            const confidenceThreshold = parseFloat(confidenceInput.value);
+            const iouThreshold = parseFloat(iouInput.value);
+            const boxes = [];
+            const frameWidth = canvas.width;
+            const frameHeight = canvas.height;
+
+            for (let i = 0; i < numCandidates; i++) {
+                let maxScore = 0;
+                let classId = 0;
+
+                for (let c = 0; c < numClasses; c++) {
+                    const score = readFeature(data, dims, 4 + c, i);
+                    if (score > maxScore) {
+                        maxScore = score;
+                        classId = c;
+                    }
+                }
+
+                if (maxScore < confidenceThreshold) continue;
+
+                const cx = readFeature(data, dims, 0, i);
+                const cy = readFeature(data, dims, 1, i);
+                const w = readFeature(data, dims, 2, i);
+                const h = readFeature(data, dims, 3, i);
+
+                let x1 = (cx - w / 2 - padX) / scale;
+                let y1 = (cy - h / 2 - padY) / scale;
+                let x2 = (cx + w / 2 - padX) / scale;
+                let y2 = (cy + h / 2 - padY) / scale;
+
+                x1 = Math.max(0, Math.min(frameWidth, x1));
+                y1 = Math.max(0, Math.min(frameHeight, y1));
+                x2 = Math.max(0, Math.min(frameWidth, x2));
+                y2 = Math.max(0, Math.min(frameHeight, y2));
+
+                if (x2 <= x1 || y2 <= y1) continue;
+
+                boxes.push({ x1, y1, x2, y2, score: maxScore, classId });
+            }
+
+            return applyNMS(boxes, iouThreshold);
+        }
+
+        /**
+         * Paint the webcam frame and latest boxes.
+         * @returns {void}
+         */
+        function drawLoop() {
+            if (!running) return;
+
+            if (video.videoWidth) {
+                if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+                    canvas.width = video.videoWidth;
+                    canvas.height = video.videoHeight;
+                }
+
+                ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+                ctx.lineWidth = Math.max(2, canvas.width / 400);
+                ctx.font = "bold " + Math.max(16, canvas.width / 40) + "px Arial";
+
+                lastDetections.forEach((box) => {
+                    const color = "hsl(" + ((box.classId * 47 + 12) % 360) + ", 85%, 46%)";
+                    const width = box.x2 - box.x1;
+                    const height = box.y2 - box.y1;
+                    const label = labelForClass(box.classId) + " " + (box.score * 100).toFixed(0) + "%";
+
+                    ctx.strokeStyle = color;
+                    ctx.strokeRect(box.x1, box.y1, width, height);
+
+                    const textWidth = ctx.measureText(label).width;
+                    const textHeight = Math.max(22, canvas.width / 32);
+                    const labelY = Math.max(0, box.y1 - textHeight);
+
+                    ctx.fillStyle = color;
+                    ctx.fillRect(box.x1, labelY, textWidth + 12, textHeight);
+                    ctx.fillStyle = "#ffffff";
+                    ctx.fillText(label, box.x1 + 6, labelY + textHeight * 0.72);
+                });
+            }
+
+            requestAnimationFrame(drawLoop);
+        }
+
+        /**
+         * Write current detections under the video.
+         * @param {Array} detections
+         * @returns {void}
+         */
+        function renderDetectionList(detections) {
+            if (!detections.length) {
+                detectionList.innerHTML = "";
+                return;
+            }
+
+            const items = detections.map((box) => {
+                return "<li>" + escapeHtml(labelForClass(box.classId)) +
+                    " — " + (box.score * 100).toFixed(1) + "%</li>";
+            }).join("");
+
+            detectionList.innerHTML = "<strong>This frame</strong><ul>" + items + "</ul>";
+        }
+
+        /**
+         * Run inference as fast as the model allows, one frame at a time.
+         * @returns {Promise<void>}
+         */
+        async function detectLoop() {
+            if (!running || !session || detecting) return;
+            if (video.readyState < 2 || !video.videoWidth) {
+                requestAnimationFrame(() => detectLoop());
+                return;
+            }
+
+            detecting = true;
+            const startTime = performance.now();
+
+            try {
+                const { tensor, scale, padX, padY } = preprocess(video);
+                const results = await session.run({
+                    [session.inputNames[0]]: tensor
+                });
+                const output = results[session.outputNames[0]];
+                lastDetections = postprocess(output, scale, padX, padY);
+
+                const elapsed = performance.now() - startTime;
+                inferenceTimeEl.textContent = elapsed.toFixed(0) + " ms";
+                detectionCountEl.textContent = String(lastDetections.length);
+                renderDetectionList(lastDetections);
+                statusEl.textContent = "Live detection is running" +
+                    (modelLabel ? " (" + modelLabel + ")" : "") + ".";
+            } catch (error) {
+                console.error(error);
+                statusEl.textContent = "Inference error: " + error.message;
+                running = false;
+            } finally {
+                detecting = false;
+                if (running) {
+                    requestAnimationFrame(() => detectLoop());
+                }
+            }
+        }
+
+        /**
+         * Ask the browser for a camera stream (iPhone Safari friendly).
+         * @returns {Promise<MediaStream>}
+         */
+        async function requestCameraStream() {
+            if (!window.isSecureContext) {
+                throw new Error(
+                    "Camera needs HTTPS. Run: python3 serve.py then open the https:// address shown."
+                );
+            }
+
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                throw new Error("This browser cannot open the camera.");
+            }
+
+            const attempts = [
+                { audio: false, video: { facingMode: { ideal: "environment" } } },
+                { audio: false, video: { facingMode: { ideal: "user" } } },
+                { audio: false, video: true }
+            ];
+
+            let lastError = null;
+            for (const constraints of attempts) {
+                try {
+                    return await navigator.mediaDevices.getUserMedia(constraints);
+                } catch (error) {
+                    lastError = error;
+                }
+            }
+
+            throw lastError || new Error("Camera permission was denied.");
+        }
+
+        /**
+         * Start webcam + detection loops.
+         * @returns {Promise<void>}
+         */
+        async function startCamera() {
+            if (!session) return;
+
+            stream = await requestCameraStream();
+            video.setAttribute("playsinline", "true");
+            video.setAttribute("webkit-playsinline", "true");
+            video.muted = true;
+            video.srcObject = stream;
+
+            try {
+                await video.play();
+            } catch (error) {
+                console.warn("video.play() deferred", error);
+            }
+
+            running = true;
+            startBtn.disabled = true;
+            stopBtn.disabled = false;
+            statusEl.textContent = "Camera on. First frame can take a moment.";
+            drawLoop();
+            detectLoop();
+        }
+
+        /**
+         * Stop the camera and detection loop.
+         * @returns {void}
+         */
+        function stopCamera() {
+            running = false;
+            lastDetections = [];
+            detectionList.innerHTML = "";
+            detectionCountEl.textContent = "0";
+
+            if (stream) {
+                stream.getTracks().forEach((track) => track.stop());
+                stream = null;
+            }
+
+            video.srcObject = null;
+            startBtn.disabled = !session;
+            stopBtn.disabled = true;
+            statusEl.textContent = session ? "Camera stopped." : "Model is not loaded.";
+        }
+
+        startBtn.addEventListener("click", async () => {
+            try {
+                await startCamera();
+            } catch (error) {
+                console.error(error);
+                statusEl.textContent = "Camera blocked: " + error.message;
+            }
+        });
+
+        stopBtn.addEventListener("click", stopCamera);
+
+        modelInput.addEventListener("change", async () => {
+            const file = modelInput.files[0];
+            if (!file) return;
+
+            stopCamera();
+            try {
+                const bytes = new Uint8Array(await file.arrayBuffer());
+                await loadModel(bytes, file.name);
+            } catch (error) {
+                console.error(error);
+                statusEl.textContent = "Model loading failed: " + error.message;
+            }
+        });
+
+        listServerModels();
+        autoloadDefaultModel();
+    </script>
+</body>
+</html>
